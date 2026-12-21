@@ -1,0 +1,34 @@
+{
+  "langrev": "1",
+  "warnings": [ "no-unused" ],
+  "dependency-search-paths": [ "lib" ],
+  "dependencies": [ "c3lang/raylib6@1.0.0" ],
+  "authors": [ "JudahJL <judahlegy@gmail.com>" ],
+  "version": "0.1.0",
+  "sources": [ "src/**" ],
+  "test-sources": [ "test/**" ],
+  "c-include-dirs": [ "csource/include" ],
+  "c-sources": [ "csource/get_pass.c" ],
+  "cc": "cc",
+  "cflags": "-D_FILE_OFFSET_BITS=64",
+  "build-dir": "build",
+  "output": "build",
+  "targets": {
+    "passpick": {
+      "type": "executable",
+      "linked-libraries": [ "gpgme" ],
+      "features": [
+        // "LOG_FULL_PATH"
+      ]
+    },
+    "passpick_win": {
+      "type": "executable",
+      "target": "windows-x64",
+      "c-include-dirs": [ "C:/Program Files/Gpg4win/include" ],
+      "cc": "clang.exe",
+      "link-args": [ "C:/Program Files/Gpg4win/lib/libgpgme.imp" ],
+    }
+  },
+  "cpu": "generic",
+  "opt": "O1"
+}
