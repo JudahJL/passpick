@@ -1,0 +1,162 @@
+/*
+ *   SPDX-License-Identifier: Apache-2.0
+ *   Copyright 2026 Judah Jeevan Legy (JudahJL)
+ *
+ *   Licensed under the Apache License, Version 2.0 (the "License");
+ *   you may not use this file except in compliance with the License.
+ *   You may obtain a copy of the License at
+ *
+ *       http://www.apache.org/licenses/LICENSE-2.0
+ *
+ *   Unless required by applicable law or agreed to in writing, software
+ *   distributed under the License is distributed on an "AS IS" BASIS,
+ *   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *   See the License for the specific language governing permissions and
+ *   limitations under the License.
+ */
+module otp;
+import std::encoding;
+import std::hash;
+import std::time;
+import std::net::url;
+
+excuse {
+  NOT_OTPAUTH_URI,
+  INCORRECT_DIGITS_RECEIVED,
+  INVALID_HASH_ALGORITHM,
+  INVALID_OTP_TYPE,
+  DUPLICATE_PARAMS,
+  MISSING_SECRET,
+  INVALID_SECRET,
+  MISSING_COUNTER,
+  INVALID_COUNTER,
+  INVALID_PERIOD,
+  INVALID_DIGITS,
+}
+
+struct OtpResult {
+  uint otp;
+  uint digits;
+}
+
+fn OtpResult? get_otp_from_uri(Allocator a, String uri) {
+  Url? otp = url::parse(a, uri);
+  if (catch err = otp) return NOT_OTPAUTH_URI~;
+  defer otp.free();
+
+  if (otp.scheme.compare_to_ignore_case(
+    "otpauth"
+  ) != 0) return NOT_OTPAUTH_URI~;
+
+  UrlQueryValues params = url::parse_query(a, otp.query);
+  defer params.free();
+
+  params.@each_entry(; entry) {
+    if (entry.value.len() != 1) return DUPLICATE_PARAMS~;
+  };
+
+  UrlQueryValueList p_secret      = params.get("secret") ?? MISSING_SECRET~!;
+  base32::Base32Alphabet alphabet = base32::STANDARD;
+
+  for (uint i = 0; i < 26; i++) {
+    alphabet.reverse['a' + i] = alphabet.reverse['A' + i];
+  }
+  String secret = (String)base32::decode(
+    a,
+    p_secret[0],
+    base32::NO_PAD,
+    &alphabet
+  )!;
+  if (secret.len == 0) return INVALID_SECRET~;
+  defer secret.free(a);
+
+  UrlQueryValueList? p_digits = params.get("digits");
+  String s_digits             = p_digits[0] ?? "6";
+  uint digits                 = s_digits.to_uint() ?? INVALID_DIGITS~!;
+
+  if (digits != 6 && digits != 8) return INCORRECT_DIGITS_RECEIVED~;
+
+  UrlQueryValueList? p_algorithm = params.get("algorithm");
+  String algo                    = p_algorithm[0] ?? "sha1";
+  algo.convert_to_lower();
+
+  otp.host.convert_to_lower();
+  switch (otp.host) {
+    case "totp":
+      UrlQueryValueList? p_period = params.get("period");
+      String period_s = p_period[0] ?? "30";
+      return get_totp(
+        algo,
+        secret,
+        period_s.to_uint() ?? INVALID_PERIOD~!,
+        digits
+      );
+    case "hotp":
+      UrlQueryValueList p_counter = params.get("counter") ?? MISSING_COUNTER~!;
+      return get_hotp(
+        algo,
+        secret,
+        p_counter[0].to_ulong() ?? INVALID_COUNTER~!,
+        digits
+      );
+    default:
+      return INVALID_OTP_TYPE~;
+  }
+}
+
+
+fn OtpResult? get_hotp(String algo, String secret, ulong counter, uint digits) {
+  char[8] counter_bytes @noinit;
+
+  foreach_r (&b : counter_bytes) {
+    *b = (char)(counter & 0xFF);
+    counter >>= 8;
+  }
+
+  uint modulo @noinit;
+  switch (digits) {
+    case 6:  modulo = 1_000_000;
+    case 8:  modulo = 100_000_000;
+    default: return INCORRECT_DIGITS_RECEIVED~;
+  }
+  switch (algo) {
+    case "sha1":
+      char[*] h = sha1::hmac(secret, &counter_bytes);
+      int offset = h[h.len - 1] & 0xF;
+      uint bin_code = ((uint)(h[offset] & 0x7F) << 24)
+        | ((uint)h[offset + 1] << 16)
+        | ((uint)h[offset + 2] << 8)
+        | (uint)h[offset + 3];
+
+      return { bin_code % modulo, digits };
+
+    case "sha256":
+      char[*] h = sha256::hmac(secret, &counter_bytes);
+      int offset = h[h.len - 1] & 0xF;
+      uint bin_code = ((uint)(h[offset] & 0x7F) << 24)
+        | ((uint)h[offset + 1] << 16)
+        | ((uint)h[offset + 2] << 8)
+        | (uint)h[offset + 3];
+
+      return { bin_code % modulo, digits };
+
+    case "sha512":
+      char[*] h = sha512::hmac(secret, &counter_bytes);
+      int offset = h[h.len - 1] & 0xF;
+      uint bin_code = ((uint)(h[offset] & 0x7F) << 24)
+        | ((uint)h[offset + 1] << 16)
+        | ((uint)h[offset + 2] << 8)
+        | (uint)h[offset + 3];
+
+      return { bin_code % modulo, digits };
+
+    default:
+      return INVALID_HASH_ALGORITHM~;
+  }
+}
+
+fn OtpResult? get_totp(String algo, String secret, uint period, uint digits) {
+  if (period == 0) return INVALID_PERIOD~;
+  ulong frame = (ulong)time::now().to_seconds() / period;
+  return get_hotp(algo, secret, frame, digits);
+}
