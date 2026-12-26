@@ -38,7 +38,7 @@ enum PassPickMode {
 
 fn int main() {
   log::set_logger(
-    &&(CancerLogger) {
+    &&(CancerLogger){
       .out = (OutStream)io::stdout(),
       .err = (OutStream)io::stderr()
     }
@@ -102,13 +102,15 @@ fn int main() {
     log::error("Failed to init or setup environment for gpgme.");
     return 1;
   }
-  DString d_pass;
-  d_pass.init(mem);
-  defer d_pass.free();
 
-  rl::init_window(WINDOW_WIDTH, WINDOW_HEIGHT, "passpick");
+
+  rl::init_window(WINDOW_WIDTH, WINDOW_HEIGHT, "PassPick");
   defer rl::close_window();
   rl::set_target_fps(FPS);
+
+  DString d_pass_file;
+  d_pass_file.init(mem);
+  defer d_pass_file.free();
 
   const int TEXT_LEN = 64;
   char[] data        = mem::new_array(char, TEXT_LEN);
@@ -158,7 +160,7 @@ fn int main() {
               }
               filtered_count = secrets_copy.len;
             } else {
-              @stack_mem(TEXT_LEN ; needle_mem) {
+              @stack_mem(TEXT_LEN; needle_mem) {
                 String needle = current_query.copy(needle_mem);
                 needle.convert_to_lower();
 
@@ -229,19 +231,19 @@ fn int main() {
           }
 
           if (textbox_result != 0 && active >= 0 && active < filtered_count) {
-            d_pass.appendf(
+            d_pass_file.appendf(
               "%s" +++ path::PREFERRED_SEPARATOR +++ "%s.gpg",
               store,
               filtered[active]
             );
-            ZString z_pass = d_pass.zstr_view();
+            ZString z_pass = d_pass_file.zstr_view();
 
             get_pass::GetPassError error;
             secrets_from_c = get_pass::from_file(z_pass, &error);
 
             if (error.code != NONE) {
               log::error("Decryption failed: %s", error.code);
-              return 1;
+              done = true;
             }
 
             switch (error.signature_state) {
@@ -267,13 +269,14 @@ fn int main() {
             otpauth = secrets_from_c.fields.oauth_url != null
               ? ((ZString)secrets_from_c.fields.oauth_url).str_view()
               .trim() : "";
+
             if (pass.len > 0 && otpauth.len > 0) {
               state = CHOOSE_SECRET;
             } else if (otpauth.len > 0) {
               copy_otp(otpauth);
               done = true;
             } else if (pass.len > 0) {
-              copy_password(pass);
+              copy_password((ZString)secrets_from_c.fields.pass);
               done = true;
             } else {
               log::error("Decrypted file contained no password or OTP.");
@@ -302,7 +305,7 @@ fn int main() {
           ) || rl::is_key_pressed(TWO) || rl::is_key_pressed(O);
 
           if (pick_pass) {
-            copy_password(pass);
+            copy_password((ZString)secrets_from_c.fields.pass);
             done = true;
           } else if (pick_otp) {
             copy_otp(otpauth);
@@ -311,6 +314,7 @@ fn int main() {
             get_pass::free(&secrets_from_c);
             pass = "";
             otpauth = "";
+            d_pass_file.clear();
             state = PICKING;
           }
       }
@@ -319,17 +323,19 @@ fn int main() {
   return 0;
 }
 
-fn void copy_password(String pass) => @pool() {
-  rl::set_clipboard_text(pass.zstr_tcopy());
+fn void copy_password(ZString pass) {
+  rl::set_clipboard_text(pass);
 }
 
-fn void copy_otp(String otpauth) => @pool() {
+fn void copy_otp(String otpauth) {
   OtpResult? code = otp::get_otp_from_uri(mem, otpauth);
   if (catch err = code) {
     log::error("Failed to generate OTP: %s", err);
     return;
   }
   DString d;
+  d.init(mem);
+  defer d.free();
   d.appendf("%0*d", code.digits, code.otp);
   rl::set_clipboard_text(d.zstr_view());
 }
@@ -344,7 +350,7 @@ alias BetterPathWalker = fn bool?(Path, bool is_dir, bool* skip_dir, void*);
 *>
 fn bool? Path.better_walk(self, BetterPathWalker w, void* data) {
   const PATH_MAX = 512;
-  @stack_mem(PATH_MAX * 2 ; Allocator allocator) {
+  @stack_mem(PATH_MAX * 2; Allocator allocator) {
     Path abs       = self.absolute(allocator)!;
     PathList files = path::ls(allocator, abs)!;
     foreach (f : files) {
@@ -376,39 +382,48 @@ fn bool? walker(Path self, bool is_dir, bool* skip_dir, void* data) {
 }
 
 fn Path? get_store_path(Allocator allocator) {
-  String? password_store_dir = env::get_var(allocator, "PASSWORD_STORE_DIR");
-  if (catch err = password_store_dir) {
-    Path home = path::home_directory(allocator)!;
-    defer home.free(allocator);
-    Path store = home.append(allocator, ".password-store")!;
-    if (path::exists(store)) {
-      defer store.free(allocator);
-      return store.absolute(allocator)!;
+  if (try password_store_dir = env::get_var(allocator, "PASSWORD_STORE_DIR")) {
+    defer password_store_dir.free(allocator);
+    if (path::exists((Path)password_store_dir)) {
+      return ((Path)password_store_dir).absolute(allocator)!;
     }
-    store.free(allocator);
-    $if $feat(WIN32):
-      if (try local_app_data = env::get_var(allocator, "LOCALAPPDATA")) {
-        defer local_app_data.free(allocator);
-        store = ((Path)local_app_data).append(
-          allocator,
-          "gopass",
-          "stores",
-          "root"
-        )!;
-        if (path::exists(store)) {
-          defer store.free(allocator);
-          return store.absolute(allocator)!;
+  }
+
+  if (try config = env::get_config_dir(allocator)
+    .append(allocator, "gopass", "config")) {
+    defer config.free(allocator);
+    if (file::exists(config)) {
+      String data = (String)file::load(allocator, config)!;
+      defer data.free(allocator);
+
+      String[] lines = data.split(allocator, "\n", 0, true);
+      defer alloc::free(allocator, lines);
+
+      int idx = -1;
+      foreach (i, line : lines) {
+        if (line.contains("[mounts]")) {
+          // gopass config works like git config. the next element will exist
+          idx = (int)++i;
+          break;
         }
       }
-    $else
-    store = home.append(allocator, ".local", "share", "gopass", "stores", "root")!;
-      if (path::exists(store)) {
-        defer store.free(allocator);
+
+      if (idx != -1 && 0 <= idx && idx <= lines.len) {
+        // format is
+        // path = <path to extract>
+        Path store = (Path)(lines[idx].trim().strip_prefix("path").trim_left()
+          .strip_prefix("=")
+          .trim_left());
         return store.absolute(allocator)!;
       }
-    $endif
-    return NOT_FOUND~;
+    }
   }
-  defer password_store_dir.free(allocator);
-  return ((Path)password_store_dir).absolute(allocator)!;
+
+  Path default_store = path::home_directory(allocator)
+    .append(allocator, ".password-store")!;
+  if (path::exists(default_store)) {
+    defer default_store.free(allocator);
+    return default_store.absolute(allocator)!;
+  }
+  return NOT_FOUND~;
 }

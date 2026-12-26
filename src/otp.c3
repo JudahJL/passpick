@@ -84,7 +84,7 @@ fn OtpResult? get_otp_from_uri(Allocator a, String uri) {
   switch (otp.host) {
     case "totp":
       UrlQueryValueList? p_period = params.get("period");
-      String period_s = p_period[0] ?? "30";
+      String period_s             = p_period[0] ?? "30";
       return get_totp(
         algo,
         secret,
@@ -121,8 +121,8 @@ fn OtpResult? get_hotp(String algo, String secret, ulong counter, uint digits) {
   }
   switch (algo) {
     case "sha1":
-      char[*] h = sha1::hmac(secret, &counter_bytes);
-      int offset = h[h.len - 1] & 0xF;
+      char[*] h     = sha1::hmac(secret, &counter_bytes);
+      int offset    = h[h.len - 1] & 0xF;
       uint bin_code = ((uint)(h[offset] & 0x7F) << 24)
         | ((uint)h[offset + 1] << 16)
         | ((uint)h[offset + 2] << 8)
@@ -131,8 +131,8 @@ fn OtpResult? get_hotp(String algo, String secret, ulong counter, uint digits) {
       return { bin_code % modulo, digits };
 
     case "sha256":
-      char[*] h = sha256::hmac(secret, &counter_bytes);
-      int offset = h[h.len - 1] & 0xF;
+      char[*] h     = sha256::hmac(secret, &counter_bytes);
+      int offset    = h[h.len - 1] & 0xF;
       uint bin_code = ((uint)(h[offset] & 0x7F) << 24)
         | ((uint)h[offset + 1] << 16)
         | ((uint)h[offset + 2] << 8)
@@ -141,8 +141,8 @@ fn OtpResult? get_hotp(String algo, String secret, ulong counter, uint digits) {
       return { bin_code % modulo, digits };
 
     case "sha512":
-      char[*] h = sha512::hmac(secret, &counter_bytes);
-      int offset = h[h.len - 1] & 0xF;
+      char[*] h     = sha512::hmac(secret, &counter_bytes);
+      int offset    = h[h.len - 1] & 0xF;
       uint bin_code = ((uint)(h[offset] & 0x7F) << 24)
         | ((uint)h[offset + 1] << 16)
         | ((uint)h[offset + 2] << 8)
