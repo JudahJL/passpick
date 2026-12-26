@@ -16,6 +16,8 @@
  */
 module passpick;
 import std::collections::list;
+import std::collections::object;
+import std::encoding::ini;
 import std::io;
 import std::os::env;
 
@@ -103,6 +105,7 @@ fn int main() {
     return 1;
   }
 
+  int res = 0;
 
   rl::init_window(WINDOW_WIDTH, WINDOW_HEIGHT, "PassPick");
   defer rl::close_window();
@@ -243,6 +246,7 @@ fn int main() {
 
             if (error.code != NONE) {
               log::error("Decryption failed: %s", error.code);
+              res = 1;
               done = true;
             }
 
@@ -280,6 +284,7 @@ fn int main() {
               done = true;
             } else {
               log::error("Decrypted file contained no password or OTP.");
+              res = 1;
               done = true;
             }
           }
@@ -320,7 +325,7 @@ fn int main() {
       }
     };
   }
-  return 0;
+  return res;
 }
 
 fn void copy_password(ZString pass) {
@@ -389,41 +394,33 @@ fn Path? get_store_path(Allocator allocator) {
     }
   }
 
+  Path home = path::home_directory(allocator)!;
+
   if (try config = env::get_config_dir(allocator)
     .append(allocator, "gopass", "config")) {
-    defer config.free(allocator);
-    if (file::exists(config)) {
-      String data = (String)file::load(allocator, config)!;
-      defer data.free(allocator);
+    if (try f_gopass_config = file::open(config, "r")) {
+      Object* gopass_config = ini::load(allocator, &f_gopass_config)!;
+      defer gopass_config.free();
 
-      String[] lines = data.split(allocator, "\n", 0, true);
-      defer alloc::free(allocator, lines);
+      if (try mounts = gopass_config.get("mounts")) {
+        if (try path = (Path)mounts.get("path").s) {
+          path = (Path)path.replace(allocator, "~", home);
+          defer path.free(allocator);
 
-      int idx = -1;
-      foreach (i, line : lines) {
-        if (line.contains("[mounts]")) {
-          // gopass config works like git config. the next element will exist
-          idx = (int)++i;
-          break;
+          if (path::exists(path)) {
+            defer path.free(allocator);
+            return path.absolute(allocator)!;
+          }
         }
-      }
-
-      if (idx != -1 && 0 <= idx && idx <= lines.len) {
-        // format is
-        // path = <path to extract>
-        Path store = (Path)(lines[idx].trim().strip_prefix("path").trim_left()
-          .strip_prefix("=")
-          .trim_left());
-        return store.absolute(allocator)!;
       }
     }
   }
 
-  Path default_store = path::home_directory(allocator)
-    .append(allocator, ".password-store")!;
-  if (path::exists(default_store)) {
-    defer default_store.free(allocator);
-    return default_store.absolute(allocator)!;
+  if (try default_store = home.append(allocator, ".password-store")) {
+    if (path::exists(default_store)) {
+      defer default_store.free(allocator);
+      return default_store.absolute(allocator)!;
+    }
   }
   return NOT_FOUND~;
 }
