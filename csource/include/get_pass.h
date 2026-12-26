@@ -84,7 +84,7 @@ static char *get_pass_strndup(const char *s, size_t n) {
 
   while (len < n && s[len]) len++;
 
-  char *p = malloc(len + 1);
+  char *p = (char*)malloc(len + 1);
 
   if (!p) return NULL;
 
@@ -107,7 +107,7 @@ bool get_pass_init(void) {
   if (gpgme_check_version("1.16.0") == NULL) return false;
 
   const char *ctype = setlocale(LC_CTYPE, NULL);
-  if (ctype == NULL)return false;
+  if (ctype == NULL) return false;
 
   err = gpgme_set_locale(NULL, LC_CTYPE, ctype);
 
@@ -231,11 +231,7 @@ get_pass_secret_t get_pass_from_file(const char* fname, get_pass_error *error_ou
   get_pass_verify_signatures(ctx, error_out);
 
   errno = 0;
-  if (gpgme_data_rewind(plain) < 0) {
-    get_pass_set_error(error_out, GET_PASS_ERROR_GPGME,
-                       gpgme_error_from_syserror());
-    goto cleanup;
-  }
+  gpgme_data_rewind(plain);
 
   {
     get_pass_ssize_t n;

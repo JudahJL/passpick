@@ -3,12 +3,21 @@ A C3 GUI password and OTP picker for pass/gopass stores.
 
 ## Overview & Usage
 
-A Small 400×200 raylib/raygui picker with incremental substring filter, Up/Down navigation, and Enter to decrypt and copy password or OTP.
+A Small 400×200 raylib/raygui picker with incremental substring filter
+- in PICKING mode
+  - Up/Down navigation, and Enter to decrypt and copy password or OTP.
+- in CHOOSE_SECRET mode
+  - "Password [1]" (1/P/Enter), "OTP [2]" (2/O), and Backspace to return when both exist
 Intended to look like a small dmenu like popup window with the simple job of
 - Automatically finding pass-store (or) gopass-store (supports the env var PASSWORD_STORE_DIR)
 - Decrypt the password from GnuPG using gpgme
 - Automatically detect existance of otp(hotp/totp)
 - Copy password or otp to clipboard
+
+### Note
+- If hotp is used, the counter field is NOT updated. Responsibility falls upon you to update it.
+  - gopass users should use `gopass edit myhotpsecret` to manually increment it. [details](https://github.com/gopasspw/gopass/blob/a8063f381e9210cabd856142063386e815a5d0eb/docs/features.md?plain=1#L223)
+  - pass-otp auto increments the counter and creates a commit. Remember to use that too. [details](https://github.com/pass-extension/pass-otp/blob/f944169bc6de69bffb3d713d329d22ba16975299/README.md?plain=1#L19) 
 
 ## Toolchain & Compiler Prerequisites
 
@@ -33,6 +42,7 @@ c3c build passpick_win # or `c3c run passpick_win`
 ```sh
 c3c build # or `c3c run`
 ```
+or
 ```sh
 c3c build passpick # or `c3c run passpick`
 ```
