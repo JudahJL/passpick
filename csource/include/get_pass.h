@@ -72,6 +72,7 @@ get_pass_secret_t get_pass_from_file(const char *fname, get_pass_error *error_ou
 void get_pass_free(get_pass_secret_t* secret);
 
 #ifdef GET_PASS_IMPLEMENTATION
+#include <assert.h>
 #include <errno.h>
 #include <locale.h>
 #include <stddef.h>
@@ -172,6 +173,12 @@ static void get_pass_set_error(get_pass_error *out, get_pass_error_code code, gp
 
 #define CHUNK (4096)
 
+typedef struct {
+    char  *line;
+    size_t len;
+    size_t capacity;
+} get_pass_line;
+
 get_pass_secret_t get_pass_from_file(const char* fname, get_pass_error *error_out) {
   gpgme_error_t     err    = {0};
   get_pass_secret_t result = {0};
@@ -180,11 +187,7 @@ get_pass_secret_t get_pass_from_file(const char* fname, get_pass_error *error_ou
   gpgme_data_t      plain  = NULL;
   char buff[CHUNK];
   memset(buff, 0, CHUNK);
-  struct {
-    char  *line;
-    size_t len;
-    size_t capacity;
-  } line = {0};
+  get_pass_line line = {0};
   bool result_cleanup = false;
 
   if (error_out != NULL) {
@@ -231,7 +234,11 @@ get_pass_secret_t get_pass_from_file(const char* fname, get_pass_error *error_ou
   get_pass_verify_signatures(ctx, error_out);
 
   errno = 0;
-  gpgme_data_rewind(plain);
+  if (gpgme_data_rewind(plain) < 0) {
+    get_pass_set_error(error_out, GET_PASS_ERROR_GPGME,
+                       gpgme_error_from_syserror());
+    goto cleanup;
+  }
 
   {
     get_pass_ssize_t n;
