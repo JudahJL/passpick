@@ -21,7 +21,7 @@ Intended to look like a small dmenu like popup window with the simple job of
 
 ## Toolchain & Compiler Prerequisites
 
-- c3c >= 0.8.6 (for c3lang/raylib6@1.0.0 registry syntax and excuse)
+- c3c >= 0.8.7 (for c3lang/raylib6@1.0.0 registry syntax)
 - A C compiler (cc on linux / clang.exe on windows)
 - GPGME dev files (>= 1.16.0 for "sensitive", patched >= 2.3.1 / 1.24.4 for CVE-2026-129975)
 - Gpg4win on Windows.

@@ -121,40 +121,28 @@ fn OtpResult? get_hotp(String algo, String secret, ulong counter, uint digits) {
     default: return INCORRECT_DIGITS_RECEIVED~;
   }
 
+  char[] h;
+
   switch (algo) {
     case "sha1":
-      char[*] h     = sha1::hmac(secret, &counter_bytes);
-      int offset    = h[h.len - 1] & 0xF;
-      uint bin_code = ((uint)(h[offset] & 0x7F) << 24)
-        | ((uint)h[offset + 1] << 16)
-        | ((uint)h[offset + 2] << 8)
-        | (uint)h[offset + 3];
-
-      return { bin_code % modulo, digits };
+      h = sha1::hmac(secret, &counter_bytes)[..];
 
     case "sha256":
-      char[*] h     = sha256::hmac(secret, &counter_bytes);
-      int offset    = h[h.len - 1] & 0xF;
-      uint bin_code = ((uint)(h[offset] & 0x7F) << 24)
-        | ((uint)h[offset + 1] << 16)
-        | ((uint)h[offset + 2] << 8)
-        | (uint)h[offset + 3];
-
-      return { bin_code % modulo, digits };
+      h = sha256::hmac(secret, &counter_bytes)[..];
 
     case "sha512":
-      char[*] h     = sha512::hmac(secret, &counter_bytes);
-      int offset    = h[h.len - 1] & 0xF;
-      uint bin_code = ((uint)(h[offset] & 0x7F) << 24)
-        | ((uint)h[offset + 1] << 16)
-        | ((uint)h[offset + 2] << 8)
-        | (uint)h[offset + 3];
-
-      return { bin_code % modulo, digits };
+      h = sha512::hmac(secret, &counter_bytes)[..];
 
     default:
       return INVALID_HASH_ALGORITHM~;
   }
+
+  int offset    = h[h.len - 1] & 0xF;
+  uint bin_code = ((uint)(h[offset] & 0x7F) << 24) | ((uint)h[offset + 1] << 16)
+    | ((uint)h[offset + 2] << 8)
+    | (uint)h[offset + 3];
+
+  return { bin_code % modulo, digits };
 }
 
 fn OtpResult? get_totp(String algo, String secret, uint period, uint digits) {
