@@ -72,7 +72,6 @@ get_pass_secret_t get_pass_from_file(const char *fname, get_pass_error *error_ou
 void get_pass_free(get_pass_secret_t* secret);
 
 #ifdef GET_PASS_IMPLEMENTATION
-#include <assert.h>
 #include <errno.h>
 #include <locale.h>
 #include <stddef.h>
@@ -226,6 +225,7 @@ get_pass_secret_t get_pass_from_file(const char* fname, get_pass_error *error_ou
   GET_PASS_GPGME_CHECK(gpgme_data_new(&plain));
 
   GET_PASS_GPGME_CHECK(gpgme_data_set_flag(plain, "sensitive", "1"));
+  GET_PASS_GPGME_CHECK(gpgme_data_set_flag(cipher, "sensitive", "1"));
 
   GET_PASS_GPGME_CHECK(gpgme_op_decrypt_verify(ctx, cipher, plain));
 
@@ -234,7 +234,7 @@ get_pass_secret_t get_pass_from_file(const char* fname, get_pass_error *error_ou
   get_pass_verify_signatures(ctx, error_out);
 
   errno = 0;
-  if (gpgme_data_rewind(plain) < 0) {
+  if (gpgme_data_seek(plain, 0, SEEK_SET) < 0) {
     get_pass_set_error(error_out, GET_PASS_ERROR_GPGME,
                        gpgme_error_from_syserror());
     goto cleanup;

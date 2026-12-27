@@ -61,6 +61,7 @@ fn OtpResult? get_otp_from_uri(Allocator a, String uri) {
   for (uint i = 0; i < 26; i++) {
     alphabet.reverse['a' + i] = alphabet.reverse['A' + i];
   }
+
   String secret = (String)base32::decode(
     a,
     p_secret[0],
@@ -119,6 +120,7 @@ fn OtpResult? get_hotp(String algo, String secret, ulong counter, uint digits) {
     case 8:  modulo = 100_000_000;
     default: return INCORRECT_DIGITS_RECEIVED~;
   }
+
   switch (algo) {
     case "sha1":
       char[*] h     = sha1::hmac(secret, &counter_bytes);

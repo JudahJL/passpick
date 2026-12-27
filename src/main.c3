@@ -328,6 +328,8 @@ fn int main() {
   return res;
 }
 
+
+// TODO: find a way to mark copied secrets as sensitive, delete after 45 sec in a cross platform way
 fn void copy_password(ZString pass) {
   rl::set_clipboard_text(pass);
 }
@@ -387,29 +389,43 @@ fn bool? walker(Path self, bool is_dir, bool* skip_dir, void* data) {
 }
 
 fn Path? get_store_path(Allocator allocator) {
-  if (try password_store_dir = env::get_var(allocator, "PASSWORD_STORE_DIR")) {
-    defer password_store_dir.free(allocator);
-    if (path::exists((Path)password_store_dir)) {
-      return ((Path)password_store_dir).absolute(allocator)!;
+  if (try password_store_dir_s = env::get_var(
+    allocator,
+    "PASSWORD_STORE_DIR"
+  )) {
+    defer password_store_dir_s.free(allocator);
+
+    if (try password_store_dir = password_store_dir_s.to_absolute_path(
+      allocator
+    )) {
+      if (path::exists(password_store_dir)) {
+        return password_store_dir;
+      }
     }
   }
 
   Path home = path::home_directory(allocator)!;
+  defer home.free(allocator);
 
-  if (try config = env::get_config_dir(allocator)
-    .append(allocator, "gopass", "config")) {
-    if (try f_gopass_config = file::open(config, "r")) {
-      Object* gopass_config = ini::load(allocator, &f_gopass_config)!;
-      defer gopass_config.free();
+  if (try config_dir = env::get_config_dir(allocator)) {
+    defer config_dir.free(allocator);
 
-      if (try mounts = gopass_config.get("mounts")) {
-        if (try path = (Path)mounts.get("path").s) {
-          path = (Path)path.replace(allocator, "~", home);
-          defer path.free(allocator);
+    if (try config = config_dir.append(allocator, "gopass", "config")) {
+      defer config.free(allocator);
 
-          if (path::exists(path)) {
-            defer path.free(allocator);
-            return path.absolute(allocator)!;
+      if (try f_gopass_config = file::open(config, "r")) {
+        defer f_gopass_config.close();
+
+        Object* gopass_config = ini::load(allocator, &f_gopass_config)!;
+        defer gopass_config.free();
+
+        if (try mounts = gopass_config.get("mounts")) {
+          // TODO: test on windows
+          if (try path = mounts.get("path").s.to_absolute_path(allocator)) {
+
+            if (path::exists(path)) {
+              return path;
+            }
           }
         }
       }
@@ -418,9 +434,9 @@ fn Path? get_store_path(Allocator allocator) {
 
   if (try default_store = home.append(allocator, ".password-store")) {
     if (path::exists(default_store)) {
-      defer default_store.free(allocator);
-      return default_store.absolute(allocator)!;
+      return default_store;
     }
   }
-  return NOT_FOUND~;
+
+  return io::PATH_COULD_NOT_BE_FOUND~;
 }
