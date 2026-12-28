@@ -420,9 +420,9 @@ fn Path? get_store_path(Allocator allocator) {
         defer gopass_config.free();
 
         if (try mounts = gopass_config.get("mounts")) {
-          // TODO: test on windows
-          if (try path = mounts.get("path").s.to_absolute_path(allocator)) {
-
+          if (try path = mounts.get("path").s.expand_user_to_absolute_path(
+            allocator
+          )) {
             if (path::exists(path)) {
               return path;
             }
@@ -439,4 +439,19 @@ fn Path? get_store_path(Allocator allocator) {
   }
 
   return io::PATH_COULD_NOT_BE_FOUND~;
+}
+
+fn Path? String.expand_user_to_absolute_path(
+  &self,
+  Allocator allocator
+) => @pool() {
+  if (self.starts_with("~")) {
+    DString p;
+    p.init(tmem);
+    Path home = path::home_directory(tmem)!;
+    p.append(home);
+    p.append((*self)[1..self.len - 1]);
+    return p.str_view().to_absolute_path(allocator);
+  }
+  return self.to_absolute_path(allocator);
 }
