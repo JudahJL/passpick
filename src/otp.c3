@@ -39,8 +39,8 @@ struct OtpResult {
   uint digits;
 }
 
-fn OtpResult? get_otp_from_uri(Allocator a, String uri) {
-  Url? otp = url::parse(a, uri);
+fn OtpResult? get_otp_from_uri(Allocator allocator, String uri) {
+  Url? otp = url::parse(allocator, uri);
   if (catch err = otp) return NOT_OTPAUTH_URI~;
   defer otp.free();
 
@@ -48,28 +48,18 @@ fn OtpResult? get_otp_from_uri(Allocator a, String uri) {
     "otpauth"
   ) != 0) return NOT_OTPAUTH_URI~;
 
-  UrlQueryValues params = url::parse_query(a, otp.query);
+  UrlQueryValues params = url::parse_query(allocator, otp.query);
   defer params.free();
 
   params.@each_entry(; entry) {
     if (entry.value.len() != 1) return DUPLICATE_PARAMS~;
   };
 
-  UrlQueryValueList p_secret      = params.get("secret") ?? MISSING_SECRET~!;
-  base32::Base32Alphabet alphabet = base32::STANDARD;
+  UrlQueryValueList p_secret = params.get("secret") ?? MISSING_SECRET~!;
 
-  for (uint i = 0; i < 26; i++) {
-    alphabet.reverse['a' + i] = alphabet.reverse['A' + i];
-  }
-
-  String secret = (String)base32::decode(
-    a,
-    p_secret[0],
-    base32::NO_PAD,
-    &alphabet
-  )!;
+  String secret = decode_secret(allocator, p_secret[0])!;
   if (secret.len == 0) return INVALID_SECRET~;
-  defer secret.free(a);
+  defer secret.free(allocator);
 
   UrlQueryValueList? p_digits = params.get("digits");
   String s_digits             = p_digits[0] ?? "6";
@@ -105,6 +95,33 @@ fn OtpResult? get_otp_from_uri(Allocator a, String uri) {
   }
 }
 
+fn String? decode_secret(Allocator allocator, String secret_to_decode) {
+  base32::Base32Alphabet alphabet = base32::STANDARD;
+
+  for (uint i = 0; i < 26; i++) {
+    alphabet.reverse['a' + i] = alphabet.reverse['A' + i];
+  }
+
+  String secret;
+  if (try decoded = base32::decode(
+    allocator,
+    secret_to_decode,
+    base32::NO_PAD,
+    &alphabet
+  )) {
+    secret = (String)decoded;
+  } else if (try decoded = base32::decode(
+    allocator,
+    secret_to_decode,
+    base32::DEFAULT_PAD,
+    &alphabet
+  )) {
+    secret = (String)decoded;
+  } else {
+    return INVALID_SECRET~;
+  }
+  return secret;
+}
 
 fn OtpResult? get_hotp(String algo, String secret, ulong counter, uint digits) {
   char[8] counter_bytes @noinit;
@@ -137,16 +154,33 @@ fn OtpResult? get_hotp(String algo, String secret, ulong counter, uint digits) {
       return INVALID_HASH_ALGORITHM~;
   }
 
+  return { dynamic_truncation(h) % modulo, digits };
+}
+
+<*
+ @require h.len == hash::sha1::HASH_BYTES || h.len == hash::sha256::HASH_SIZE || h.len == hash::sha512::HASH_SIZE
+*>
+fn uint dynamic_truncation(char[] h) {
   int offset    = h[h.len - 1] & 0xF;
   uint bin_code = ((uint)(h[offset] & 0x7F) << 24) | ((uint)h[offset + 1] << 16)
     | ((uint)h[offset + 2] << 8)
     | (uint)h[offset + 3];
+  return bin_code;
+}
 
-  return { bin_code % modulo, digits };
+fn OtpResult? get_totp_at(
+  String algo,
+  String secret,
+  Time timestamp,
+  uint period,
+  uint digits
+) {
+  if (period == 0) return INVALID_PERIOD~;
+  ulong frame = (ulong)timestamp.to_seconds() / period;
+  return get_hotp(algo, secret, frame, digits);
 }
 
 fn OtpResult? get_totp(String algo, String secret, uint period, uint digits) {
-  if (period == 0) return INVALID_PERIOD~;
-  ulong frame = (ulong)time::now().to_seconds() / period;
-  return get_hotp(algo, secret, frame, digits);
+  Time timestamp = time::now();
+  return get_totp_at(algo, secret, timestamp, period, digits);
 }

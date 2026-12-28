@@ -357,12 +357,12 @@ alias BetterPathWalker = fn bool?(Path, bool is_dir, bool* skip_dir, void*);
 *>
 fn bool? Path.better_walk(self, BetterPathWalker w, void* data) {
   const PATH_MAX = 512;
-  @stack_mem(PATH_MAX * 2; Allocator allocator) {
-    Path abs       = self.absolute(allocator)!;
-    PathList files = path::ls(allocator, abs)!;
+  @stack_mem(PATH_MAX * 2; pmem) {
+    Path abs       = self.absolute(pmem)!;
+    PathList files = path::ls(pmem, abs)!;
     foreach (f : files) {
       if (f == "." || f == "..") continue;
-      f = abs.append(allocator, f)!;
+      f = abs.append(pmem, f)!;
       bool skip_dir;
       bool is_directory = path::is_dir(f);
       if (w(f, is_directory, &skip_dir, data)!) return true;
