@@ -19,7 +19,7 @@
 #define GET_PASS_IMPLEMENTATION
 #include "include/get_pass.h"
 
-int main(int argc, char **argv) {
+int main(int argc, char** argv) {
   if (argc != 2) {
     fprintf(stderr, "Usage: %s <gpg-file>\n", argv[0]);
     return 1;
@@ -36,27 +36,27 @@ int main(int argc, char **argv) {
   }
 
   switch (err.signature_state) {
-  case GET_PASS_SIGNATURE_VALID:
-    printf("Signature is valid.\n");
-    break;
+    case GET_PASS_SIGNATURE_VALID:
+      printf("Signature is valid.\n");
+      break;
 
-  case GET_PASS_SIGNATURE_ABSENT:
-    printf("File is not signed.\n");
-    break;
+    case GET_PASS_SIGNATURE_ABSENT:
+      printf("File is not signed.\n");
+      break;
 
-  case GET_PASS_SIGNATURE_NOT_FULLY_VALID:
-    printf("Signature is not fully valid.\n");
-    break;
+    case GET_PASS_SIGNATURE_NOT_FULLY_VALID:
+      printf("Signature is not fully valid.\n");
+      break;
 
-  case GET_PASS_SIGNATURE_UNKNOWN:
-    printf("Signature information unavailable.\n");
-    break;
+    case GET_PASS_SIGNATURE_UNKNOWN:
+      printf("Signature information unavailable.\n");
+      break;
 
-  default:
-    printf("Signature was not checked.\n");
-    break;
+    default:
+      printf("Signature was not checked.\n");
+      break;
   }
 
-  printf("'%s', '%s'\n", pass.fields.pass, pass.fields.oauth_url);
+  printf("'%s', '%s'\n", pass.pass, pass.oauth_url);
   get_pass_free(&pass);
 }

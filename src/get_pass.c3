@@ -43,14 +43,9 @@ struct GetPassError {
   GpgmeSigsumT signature_summary;
 }
 
-struct GetPassSecretTFields {
+struct GetPassSecretT {
   char* pass;
   char* oauth_url;
-}
-
-union GetPassSecretT {
-  GetPassSecretTFields fields;
-  char*[2] secret;
 }
 
 // Functions

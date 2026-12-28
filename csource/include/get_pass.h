@@ -20,7 +20,6 @@
 #include <gpgme.h>
 #include <stdbool.h>
 
-
 typedef enum {
   GET_PASS_ERROR_NONE = 0,
   GET_PASS_ERROR_ARGUMENT,
@@ -31,7 +30,6 @@ typedef enum {
   GET_PASS_ERROR_INVALID_TEXT
 } get_pass_error_code;
 
-
 typedef enum {
   GET_PASS_SIGNATURE_NOT_CHECKED = 0,
   GET_PASS_SIGNATURE_ABSENT,
@@ -39,7 +37,6 @@ typedef enum {
   GET_PASS_SIGNATURE_NOT_FULLY_VALID,
   GET_PASS_SIGNATURE_UNKNOWN
 } get_pass_signature_state;
-
 
 typedef struct {
   get_pass_error_code code;
@@ -51,14 +48,12 @@ typedef struct {
 
 } get_pass_error;
 
+/* Initializes locale based on gpgme. */
 bool get_pass_init(void);
 
-typedef union {
-  struct {
-    char *pass;
-    char *oauth_url;
-  } fields;
-  char *secret[2];
+typedef struct {
+  char* pass;
+  char* oauth_url;
 } get_pass_secret_t;
 
 /*
@@ -66,12 +61,14 @@ typedef union {
  *
  * The caller must release it using get_pass_free().
  */
-get_pass_secret_t get_pass_from_file(const char *fname, get_pass_error *error_out);
+get_pass_secret_t get_pass_from_file(const char* fname,
+                                     get_pass_error* error_out);
 
-/* Securely clears and frees a returned password. */
+/* Securely clears and frees a secret. */
 void get_pass_free(get_pass_secret_t* secret);
 
 #ifdef GET_PASS_IMPLEMENTATION
+#include <ctype.h>
 #include <errno.h>
 #include <locale.h>
 #include <stddef.h>
@@ -79,12 +76,12 @@ void get_pass_free(get_pass_secret_t* secret);
 #include <stdlib.h>
 #include <string.h>
 
-static char *get_pass_strndup(const char *s, size_t n) {
+static char* get_pass_strndup(const char* s, size_t n) {
   size_t len = 0;
 
   while (len < n && s[len]) len++;
 
-  char *p = (char*)malloc(len + 1);
+  char* p = (char*)malloc(len + 1);
 
   if (!p) return NULL;
 
@@ -94,11 +91,32 @@ static char *get_pass_strndup(const char *s, size_t n) {
   return p;
 }
 
+static char* get_pass_strcasestr(char* str, const char* substr) {
+  if (str == NULL || substr == NULL) return NULL;
+
+  if (*substr == '\0') return str;
+
+  for (char* p = str; *p != '\0'; p++) {
+    const char* s = substr;
+    char* q = p;
+
+    while (*q != '\0' && *s != '\0' &&
+           tolower((unsigned char)*q) == tolower((unsigned char)*s)) {
+      q++;
+      s++;
+    }
+
+    if (*s == '\0') return p;
+  }
+
+  return NULL;
+}
+
 #ifdef _WIN32
-  typedef int64_t get_pass_ssize_t;
+typedef int64_t get_pass_ssize_t;
 #else
-  typedef ssize_t get_pass_ssize_t;
-#endif // _WIN32
+typedef ssize_t get_pass_ssize_t;
+#endif  // _WIN32
 
 bool get_pass_init(void) {
   gpgme_error_t err;
@@ -106,7 +124,7 @@ bool get_pass_init(void) {
   if (setlocale(LC_ALL, "") == NULL) return false;
   if (gpgme_check_version("1.16.0") == NULL) return false;
 
-  const char *ctype = setlocale(LC_CTYPE, NULL);
+  const char* ctype = setlocale(LC_CTYPE, NULL);
   if (ctype == NULL) return false;
 
   err = gpgme_set_locale(NULL, LC_CTYPE, ctype);
@@ -114,7 +132,7 @@ bool get_pass_init(void) {
   if (err != GPG_ERR_NO_ERROR) return false;
 
 #ifdef LC_MESSAGES
-  const char *messages = setlocale(LC_MESSAGES, NULL);
+  const char* messages = setlocale(LC_MESSAGES, NULL);
 
   if (messages == NULL) return false;
   err = gpgme_set_locale(NULL, LC_MESSAGES, messages);
@@ -122,17 +140,20 @@ bool get_pass_init(void) {
   if (err != GPG_ERR_NO_ERROR) return false;
 #endif
 
+  err = gpgme_engine_check_version(GPGME_PROTOCOL_OpenPGP);
+  if (err != GPG_ERR_NO_ERROR) return false;
+
   return true;
 }
 
-static void get_pass_secure_clear(void *ptr, size_t len) {
-  volatile unsigned char *p = (volatile unsigned char *)ptr;
+static void get_pass_secure_clear(void* ptr, size_t len) {
+  volatile unsigned char* p = (volatile unsigned char*)ptr;
 
-  while (len--)
-    *p++ = 0;
+  while (len--) *p++ = 0;
 }
 
-static void get_pass_verify_signatures(gpgme_ctx_t ctx, get_pass_error *error_out) {
+static void get_pass_verify_signatures(gpgme_ctx_t ctx,
+                                       get_pass_error* error_out) {
   if (error_out == NULL) return;
 
   gpgme_verify_result_t result = gpgme_op_verify_result(ctx);
@@ -149,76 +170,140 @@ static void get_pass_verify_signatures(gpgme_ctx_t ctx, get_pass_error *error_ou
 
   error_out->signature_state = GET_PASS_SIGNATURE_VALID;
 
-  for (gpgme_signature_t sig = result->signatures;
-       sig != NULL;
+  for (gpgme_signature_t sig = result->signatures; sig != NULL;
        sig = sig->next) {
     error_out->signature_summary |= sig->summary;
 
-    if (sig->status != GPG_ERR_NO_ERROR && error_out->signature_status == GPG_ERR_NO_ERROR) {
+    if (sig->status != GPG_ERR_NO_ERROR &&
+        error_out->signature_status == GPG_ERR_NO_ERROR) {
       error_out->signature_status = sig->status;
     }
 
-    if (sig->status != GPG_ERR_NO_ERROR || !(sig->summary & GPGME_SIGSUM_VALID)) {
+    if (sig->status != GPG_ERR_NO_ERROR ||
+        !(sig->summary & GPGME_SIGSUM_VALID)) {
       error_out->signature_state = GET_PASS_SIGNATURE_NOT_FULLY_VALID;
     }
   }
 }
 
-static void get_pass_set_error(get_pass_error *out, get_pass_error_code code, gpgme_error_t gpgme_code) {
+static void get_pass_set_error(get_pass_error* out, get_pass_error_code code,
+                               gpgme_error_t gpgme_code) {
   if (out == NULL) return;
   out->code = code;
   out->gpgme_code = gpgme_code;
 }
 
-#define CHUNK (4096)
+#define GET_PASS_CHUNK (4 * 1024)
+#define GET_PASS_LINE_LIMIT (8 * 1024)
 
 typedef struct {
-    char  *line;
-    size_t len;
-    size_t capacity;
+  char line[GET_PASS_LINE_LIMIT];
+  size_t len;
 } get_pass_line;
 
-get_pass_secret_t get_pass_from_file(const char* fname, get_pass_error *error_out) {
-  gpgme_error_t     err    = {0};
+static bool get_pass_process_line(get_pass_line* line, size_t* lines,
+                                  bool* yaml_mode, get_pass_secret_t* result,
+                                  get_pass_error* error_out, bool* url_found) {
+  *url_found = false;
+
+  if (line->len > 0 && line->line[line->len - 1] == '\r') {
+    line->len--;
+  }
+
+  line->line[line->len] = '\0';
+
+  if (memchr(line->line, '\0', line->len) != NULL) {
+    get_pass_set_error(error_out, GET_PASS_ERROR_INVALID_TEXT,
+                       GPG_ERR_NO_ERROR);
+    return false;
+  }
+
+  (*lines)++;
+
+  if (*lines == 1) {
+    result->pass = get_pass_strndup(line->line, line->len);
+
+    if (result->pass == NULL) {
+      get_pass_set_error(error_out, GET_PASS_ERROR_NO_MEMORY, GPG_ERR_NO_ERROR);
+      return false;
+    }
+
+    return true;
+  }
+
+  if (strcmp(line->line, "---") == 0) {
+    *yaml_mode = true;
+    return true;
+  }
+
+  char* found = get_pass_strcasestr(line->line, "otpauth://");
+
+  if (found != NULL) {
+    size_t offset = (size_t)(found - line->line);
+    size_t url_len = line->len - offset;
+
+    if (*yaml_mode) {
+      for (size_t i = 0; i < url_len; i++) {
+        unsigned char c = (unsigned char)found[i];
+
+        if (isspace(c) || c == '"' || c == '\'') {
+          url_len = i;
+          break;
+        }
+      }
+    }
+
+    result->oauth_url = get_pass_strndup(found, url_len);
+
+    if (result->oauth_url == NULL) {
+      get_pass_set_error(error_out, GET_PASS_ERROR_NO_MEMORY, GPG_ERR_NO_ERROR);
+      return false;
+    }
+
+    *url_found = true;
+  }
+
+  return true;
+}
+
+get_pass_secret_t get_pass_from_file(const char* fname,
+                                     get_pass_error* error_out) {
+  gpgme_error_t err = {0};
   get_pass_secret_t result = {0};
-  gpgme_ctx_t       ctx    = NULL;
-  gpgme_data_t      cipher = NULL;
-  gpgme_data_t      plain  = NULL;
-  char buff[CHUNK];
-  memset(buff, 0, CHUNK);
+  gpgme_ctx_t ctx = NULL;
+  gpgme_data_t cipher = NULL;
+  gpgme_data_t plain = NULL;
+  char buff[GET_PASS_CHUNK];
+  memset(buff, 0, GET_PASS_CHUNK);
   get_pass_line line = {0};
   bool result_cleanup = false;
 
   if (error_out != NULL) {
-    *error_out = (get_pass_error) {
-      .code = GET_PASS_ERROR_NONE,
-      .gpgme_code = GPG_ERR_NO_ERROR,
-      .signature_state = GET_PASS_SIGNATURE_NOT_CHECKED,
-      .signature_status = GPG_ERR_NO_ERROR,
+    *error_out = (get_pass_error){
+        .code = GET_PASS_ERROR_NONE,
+        .gpgme_code = GPG_ERR_NO_ERROR,
+        .signature_state = GET_PASS_SIGNATURE_NOT_CHECKED,
+        .signature_status = GPG_ERR_NO_ERROR,
     };
   }
-
 
   if (fname == NULL || fname[0] == '\0') {
     get_pass_set_error(error_out, GET_PASS_ERROR_ARGUMENT, GPG_ERR_NO_ERROR);
     return (get_pass_secret_t){0};
   }
 
-#define GET_PASS_GPGME_CHECK(expr)                                             \
-  do {                                                                         \
-    err = (expr);                                                              \
-    if (err != GPG_ERR_NO_ERROR) {                                             \
-      get_pass_set_error(error_out, GET_PASS_ERROR_GPGME, err);                \
-      goto cleanup;                                                            \
-    }                                                                          \
+#define GET_PASS_GPGME_CHECK(expr)                              \
+  do {                                                          \
+    err = (expr);                                               \
+    if (err != GPG_ERR_NO_ERROR) {                              \
+      get_pass_set_error(error_out, GET_PASS_ERROR_GPGME, err); \
+      goto cleanup;                                             \
+    }                                                           \
   } while (0)
-
-
-  GET_PASS_GPGME_CHECK(gpgme_engine_check_version(GPGME_PROTOCOL_OpenPGP));
 
   GET_PASS_GPGME_CHECK(gpgme_new(&ctx));
 
-  GET_PASS_GPGME_CHECK(gpgme_set_protocol(ctx,GPGME_PROTOCOL_OpenPGP));
+  GET_PASS_GPGME_CHECK(gpgme_set_protocol(ctx, GPGME_PROTOCOL_OpenPGP));
 
   GET_PASS_GPGME_CHECK(gpgme_data_new_from_file(&cipher, fname, 1));
 
@@ -244,112 +329,94 @@ get_pass_secret_t get_pass_from_file(const char* fname, get_pass_error *error_ou
     get_pass_ssize_t n;
 
     size_t lines = 0;
-    line.line = (char *)malloc(line.capacity = 128);
-    if (line.line == NULL) {
-      get_pass_set_error(error_out, GET_PASS_ERROR_NO_MEMORY, GPG_ERR_NO_ERROR);
-      goto cleanup;
-    }
+    bool yaml_mode = 0;
 
     while (true) {
       errno = 0;
-      n = gpgme_data_read(plain, buff, CHUNK);
+      n = gpgme_data_read(plain, buff, GET_PASS_CHUNK);
 
       if (n == 0) {
         break;
       }
 
       if (n < 0) {
-        get_pass_set_error(error_out, GET_PASS_ERROR_GPGME, gpgme_error_from_syserror());
+        get_pass_set_error(error_out, GET_PASS_ERROR_GPGME,
+                           gpgme_error_from_syserror());
         result_cleanup = true;
         goto cleanup;
       }
 
       for (gpgme_ssize_t i = 0; i < n; i++) {
         if (buff[i] == '\n') {
-          line.line[line.len] = '\0';
-          lines++;
-          if(line.len > 1 && line.line[line.len - 1] == '\r') {
-            line.len--;
-          }
-          if(memchr(line.line, 0, line.len) != NULL) {
-            get_pass_set_error(error_out, GET_PASS_ERROR_INVALID_TEXT, GPG_ERR_NO_ERROR);
+          bool url_found = false;
+          if (!get_pass_process_line(&line, &lines, &yaml_mode, &result,
+                                     error_out, &url_found)) {
             result_cleanup = true;
             goto cleanup;
           }
-          if (lines == 1) {
-            result.fields.pass = get_pass_strndup(line.line, line.len);
-            if (result.fields.pass == NULL) {
-              get_pass_set_error(error_out, GET_PASS_ERROR_NO_MEMORY, GPG_ERR_NO_ERROR);
-              result_cleanup = true;
-              goto cleanup;
-            }
-          } else {
-            char* found = strstr(line.line, "otpauth://");
-            if (found) {
-              size_t len_to_dup = line.len - (found - line.line);
-              result.fields.oauth_url = get_pass_strndup(found, len_to_dup);
-              if (result.fields.oauth_url == NULL) {
-                get_pass_set_error(error_out, GET_PASS_ERROR_NO_MEMORY, GPG_ERR_NO_ERROR);
-                result_cleanup = true;
-              }
-              goto cleanup;
-            }
-          }
           line.len = 0;
+          if (url_found) {
+            goto cleanup;
+          }
         } else {
-          if (line.len + 1 >= line.capacity) {
-            char *temp = (char *)malloc(line.capacity *= 2);
-            if (temp == NULL) {
-              get_pass_set_error(error_out, GET_PASS_ERROR_NO_MEMORY, GPG_ERR_NO_ERROR);
-              line.capacity /= 2;
-              result_cleanup = true;
-              goto cleanup;
-            }
-            memcpy(temp, line.line, line.len);
-            get_pass_secure_clear(line.line, line.len);
-            free(line.line);
-            line.line = temp;
+          if (line.len + 1 >= GET_PASS_LINE_LIMIT) {
+            get_pass_set_error(error_out, GET_PASS_ERROR_TOO_LARGE,
+                               GPG_ERR_NO_ERROR);
+            result_cleanup = true;
+            goto cleanup;
           }
           line.line[line.len++] = buff[i];
         }
       }
     }
+    if (line.len > 0 || lines == 0) {
+      bool url_found = false;
+
+      if (!get_pass_process_line(&line, &lines, &yaml_mode, &result, error_out,
+                                 &url_found)) {
+        result_cleanup = true;
+        goto cleanup;
+      }
+
+      if (url_found) {
+        goto cleanup;
+      }
+    }
   }
 
- cleanup:
-  if(result_cleanup) {
+cleanup:
+  if (result_cleanup) {
     get_pass_free(&result);
   }
-  if(line.line) {
-    get_pass_secure_clear(line.line, line.capacity);
-    free(line.line);
-  }
-  get_pass_secure_clear(buff, CHUNK);
+  get_pass_secure_clear(line.line, sizeof line.line);
+  get_pass_secure_clear(buff, sizeof buff);
 
-  if (plain != NULL)
-    gpgme_data_release(plain);
+  if (plain != NULL) gpgme_data_release(plain);
 
-  if (cipher != NULL)
-    gpgme_data_release(cipher);
+  if (cipher != NULL) gpgme_data_release(cipher);
 
-  if (ctx != NULL)
-    gpgme_release(ctx);
+  if (ctx != NULL) gpgme_release(ctx);
 
   return result;
 }
 
-
-void get_pass_free(get_pass_secret_t* secret)
-{
+void get_pass_free(get_pass_secret_t* secret) {
   if (secret == NULL) return;
 
-  for (int i = 0; i < 2; i++) {
-    if (secret->secret[i] == NULL) continue;
+  if (secret->pass != NULL) {
+    get_pass_secure_clear(secret->pass, strlen(secret->pass));
+    free(secret->pass);
+    secret->pass = NULL;
+  }
 
-    get_pass_secure_clear(secret->secret[i], strlen(secret->secret[i]));
-    free(secret->secret[i]);
-    secret->secret[i] = NULL;
+  if (secret->oauth_url != NULL) {
+    get_pass_secure_clear(secret->oauth_url, strlen(secret->oauth_url));
+    free(secret->oauth_url);
+    secret->oauth_url = NULL;
   }
 }
-#endif // GET_PASS_IMPLEMENTATION
-#endif // GET_PASS_H
+
+#undef GET_PASS_CHUNK
+#undef GET_PASS_LINE_LIMIT
+#endif  // GET_PASS_IMPLEMENTATION
+#endif  // GET_PASS_H

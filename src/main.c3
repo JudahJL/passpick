@@ -267,11 +267,11 @@ fn int main() {
                 log::info("Signature was not checked.");
             }
 
-            pass = secrets_from_c.fields.pass != null
-              ? ((ZString)secrets_from_c.fields.pass).str_view()
+            pass = secrets_from_c.pass != null
+              ? ((ZString)secrets_from_c.pass).str_view()
               .trim() : "";
-            otpauth = secrets_from_c.fields.oauth_url != null
-              ? ((ZString)secrets_from_c.fields.oauth_url).str_view()
+            otpauth = secrets_from_c.oauth_url != null
+              ? ((ZString)secrets_from_c.oauth_url).str_view()
               .trim() : "";
 
             if (pass.len > 0 && otpauth.len > 0) {
@@ -280,7 +280,7 @@ fn int main() {
               copy_otp(otpauth);
               done = true;
             } else if (pass.len > 0) {
-              copy_password((ZString)secrets_from_c.fields.pass);
+              copy_password((ZString)secrets_from_c.pass);
               done = true;
             } else {
               log::error("Decrypted file contained no password or OTP.");
@@ -310,7 +310,7 @@ fn int main() {
           ) || rl::is_key_pressed(TWO) || rl::is_key_pressed(O);
 
           if (pick_pass) {
-            copy_password((ZString)secrets_from_c.fields.pass);
+            copy_password((ZString)secrets_from_c.pass);
             done = true;
           } else if (pick_otp) {
             copy_otp(otpauth);
