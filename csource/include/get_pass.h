@@ -201,6 +201,40 @@ typedef struct {
   size_t len;
 } get_pass_line;
 
+// returns false when error occurs.
+static bool extract_otpauth_url(get_pass_line* line, get_pass_secret_t* result,
+                                bool yaml_mode, get_pass_error* error_out,
+                                bool* url_found) {
+  char* found = get_pass_strcasestr(line->line, "otpauth://");
+
+  if (found) {
+    size_t offset = (size_t)(found - line->line);
+    size_t url_len = line->len - offset;
+
+    if (yaml_mode) {
+      for (size_t i = 0; i < url_len; i++) {
+        unsigned char c = (unsigned char)found[i];
+
+        if (isspace(c) || c == '"' || c == '\'') {
+          url_len = i;
+          break;
+        }
+      }
+    }
+
+    result->oauth_url = get_pass_strndup(found, url_len);
+
+    if (result->oauth_url == NULL) {
+      get_pass_set_error(error_out, GET_PASS_ERROR_NO_MEMORY, GPG_ERR_NO_ERROR);
+      return false;
+    }
+
+    *url_found = true;
+  }
+  return true;
+}
+
+// returns false when error occurs.
 static bool get_pass_process_line(get_pass_line* line, size_t* lines,
                                   bool* yaml_mode, get_pass_secret_t* result,
                                   get_pass_error* error_out, bool* url_found) {
@@ -221,11 +255,20 @@ static bool get_pass_process_line(get_pass_line* line, size_t* lines,
   (*lines)++;
 
   if (*lines == 1) {
-    result->pass = get_pass_strndup(line->line, line->len);
-
-    if (result->pass == NULL) {
-      get_pass_set_error(error_out, GET_PASS_ERROR_NO_MEMORY, GPG_ERR_NO_ERROR);
+    // check if url exists in first line which should have the secret
+    if (!extract_otpauth_url(line, result, false, error_out, url_found)) {
       return false;
+    }
+
+    // if url is not found, the first line is a proper secret
+    if (!(*url_found)) {
+      result->pass = get_pass_strndup(line->line, line->len);
+
+      if (result->pass == NULL) {
+        get_pass_set_error(error_out, GET_PASS_ERROR_NO_MEMORY,
+                           GPG_ERR_NO_ERROR);
+        return false;
+      }
     }
 
     return true;
@@ -236,34 +279,7 @@ static bool get_pass_process_line(get_pass_line* line, size_t* lines,
     return true;
   }
 
-  char* found = get_pass_strcasestr(line->line, "otpauth://");
-
-  if (found != NULL) {
-    size_t offset = (size_t)(found - line->line);
-    size_t url_len = line->len - offset;
-
-    if (*yaml_mode) {
-      for (size_t i = 0; i < url_len; i++) {
-        unsigned char c = (unsigned char)found[i];
-
-        if (isspace(c) || c == '"' || c == '\'') {
-          url_len = i;
-          break;
-        }
-      }
-    }
-
-    result->oauth_url = get_pass_strndup(found, url_len);
-
-    if (result->oauth_url == NULL) {
-      get_pass_set_error(error_out, GET_PASS_ERROR_NO_MEMORY, GPG_ERR_NO_ERROR);
-      return false;
-    }
-
-    *url_found = true;
-  }
-
-  return true;
+  return extract_otpauth_url(line, result, *yaml_mode, error_out, url_found);
 }
 
 get_pass_secret_t get_pass_from_file(const char* fname,
