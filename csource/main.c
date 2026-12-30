@@ -57,6 +57,7 @@ int main(int argc, char** argv) {
       break;
   }
 
-  printf("'%s', '%s'\n", pass.pass, pass.oauth_url);
+  printf("'%s', '%s'\n", pass.pass ? pass.pass : "(null)",
+         pass.oauth_url ? pass.oauth_url : "(null)");
   get_pass_free(&pass);
 }

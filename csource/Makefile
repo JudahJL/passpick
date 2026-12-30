@@ -23,12 +23,16 @@ TARGET := ../build/main
 SRC := main.c
 DEPS := include/get_pass.h
 
-.PHONY: all clean
+.PHONY: all clean format
 
 all: $(TARGET)
 
 $(TARGET): $(SRC) $(DEPS)
+	@mkdir -p $(dir $@)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(SRC) -o $@ $(LDLIBS)
 
 clean:
 	rm -f $(TARGET)
+
+format: $(SRC) $(DEPS) get_pass.c
+	clang-format -i $^

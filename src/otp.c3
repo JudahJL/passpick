@@ -32,6 +32,7 @@ excuse {
   INVALID_COUNTER,
   INVALID_PERIOD,
   INVALID_DIGITS,
+  INVALID_TIMESTAMP,
 }
 
 struct OtpResult {
@@ -42,14 +43,28 @@ struct OtpResult {
 fn OtpResult? get_otp_from_uri(Allocator allocator, String uri) {
   Url? otp = url::parse(allocator, uri);
   if (catch err = otp) return NOT_OTPAUTH_URI~;
-  defer otp.free();
+  defer {
+    if (otp.query.ptr != null && otp.query.len > 0) {
+      mem::clear(otp.query.ptr, otp.query.len, $is_volatile: true);
+    }
+    otp.free();
+  }
 
   if (otp.scheme.compare_to_ignore_case(
     "otpauth"
   ) != 0) return NOT_OTPAUTH_URI~;
 
   UrlQueryValues params = url::parse_query(allocator, otp.query);
-  defer params.free();
+  defer {
+    params.@each_entry(; entry) {
+      foreach (&secret : entry.value) {
+        if (secret.ptr != null && secret.len > 0) {
+          mem::clear(secret.ptr, secret.len, $is_volatile: true);
+        }
+      };
+    };
+    params.free();
+  }
 
   params.@each_entry(; entry) {
     if (entry.value.len() != 1) return DUPLICATE_PARAMS~;
@@ -58,8 +73,13 @@ fn OtpResult? get_otp_from_uri(Allocator allocator, String uri) {
   UrlQueryValueList p_secret = params.get("secret") ?? MISSING_SECRET~!;
 
   String secret = decode_secret(allocator, p_secret[0])!;
+  defer {
+    if (secret.ptr != null && secret.len > 0) {
+      mem::clear(secret.ptr, secret.len, $is_volatile: true);
+    }
+    secret.free(allocator);
+  }
   if (secret.len == 0) return INVALID_SECRET~;
-  defer secret.free(allocator);
 
   UrlQueryValueList? p_digits = params.get("digits");
   String s_digits             = p_digits[0] ?? "6";
@@ -69,11 +89,9 @@ fn OtpResult? get_otp_from_uri(Allocator allocator, String uri) {
 
   UrlQueryValueList? p_algorithm = params.get("algorithm");
   String algo                    = p_algorithm[0] ?? "sha1";
-  algo.convert_to_lower();
 
-  otp.host.convert_to_lower();
-  switch (otp.host) {
-    case "totp":
+  switch {
+    case otp.host.compare_to_ignore_case("totp") == 0:
       UrlQueryValueList? p_period = params.get("period");
       String period_s             = p_period[0] ?? "30";
       return get_totp(
@@ -82,7 +100,8 @@ fn OtpResult? get_otp_from_uri(Allocator allocator, String uri) {
         period_s.to_uint() ?? INVALID_PERIOD~!,
         digits
       );
-    case "hotp":
+
+    case otp.host.compare_to_ignore_case("hotp") == 0:
       UrlQueryValueList p_counter = params.get("counter") ?? MISSING_COUNTER~!;
       return get_hotp(
         algo,
@@ -90,6 +109,7 @@ fn OtpResult? get_otp_from_uri(Allocator allocator, String uri) {
         p_counter[0].to_ulong() ?? INVALID_COUNTER~!,
         digits
       );
+
     default:
       return INVALID_OTP_TYPE~;
   }
@@ -138,23 +158,28 @@ fn OtpResult? get_hotp(String algo, String secret, ulong counter, uint digits) {
     default: return INCORRECT_DIGITS_RECEIVED~;
   }
 
-  char[] h;
+  char[sha512::HASH_SIZE] h @noinit;
+  int len @noinit;
+  defer mem::clear(&h[0], sha512::HASH_SIZE, $is_volatile: true);
 
-  switch (algo) {
-    case "sha1":
-      h = sha1::hmac(secret, &counter_bytes)[..];
+  switch {
+    case algo.compare_to_ignore_case("sha1") == 0:
+      len = sha1::HASH_BYTES;
+      h[:len] = sha1::hmac(secret, &counter_bytes)[:len];
 
-    case "sha256":
-      h = sha256::hmac(secret, &counter_bytes)[..];
+    case algo.compare_to_ignore_case("sha256") == 0:
+      len = sha256::HASH_SIZE;
+      h[:len] = sha256::hmac(secret, &counter_bytes)[:len];
 
-    case "sha512":
-      h = sha512::hmac(secret, &counter_bytes)[..];
+    case algo.compare_to_ignore_case("sha512") == 0:
+      len = sha512::HASH_SIZE;
+      h[:len] = sha512::hmac(secret, &counter_bytes)[:len];
 
     default:
       return INVALID_HASH_ALGORITHM~;
   }
 
-  return { dynamic_truncation(h) % modulo, digits };
+  return { dynamic_truncation(h[:len]) % modulo, digits };
 }
 
 <*
@@ -176,7 +201,11 @@ fn OtpResult? get_totp_at(
   uint digits
 ) {
   if (period == 0) return INVALID_PERIOD~;
-  ulong frame = (ulong)timestamp.to_seconds() / period;
+
+  double time_sec = timestamp.to_seconds();
+  if (time_sec < 0) return INVALID_TIMESTAMP~;
+
+  ulong frame = (ulong)time_sec / period;
   return get_hotp(algo, secret, frame, digits);
 }
 

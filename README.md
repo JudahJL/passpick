@@ -17,11 +17,16 @@ Intended to look like a small dmenu like popup window with the simple job of
 ### Note
 - If hotp is used, the counter field is NOT updated. Responsibility falls upon you to update it.
   - gopass users should use `gopass edit myhotpsecret` to manually increment it. [details](https://github.com/gopasspw/gopass/blob/a8063f381e9210cabd856142063386e815a5d0eb/docs/features.md?plain=1#L223)
-  - pass-otp auto increments the counter and creates a commit. Remember to use that too. [details](https://github.com/pass-extension/pass-otp/blob/f944169bc6de69bffb3d713d329d22ba16975299/README.md?plain=1#L19) 
+  - pass-otp auto increments the counter and creates a commit. Remember to use that too. [details](https://github.com/pass-extension/pass-otp/blob/f944169bc6de69bffb3d713d329d22ba16975299/README.md?plain=1#L19)
+- Passpick's logger can be configured via the PASSPICK_LOGGER environment variable.
+  - Accepted values: CANCER or NULL. Any other value is ignored.
+  - This configuration does not affect Raylib's logger.
+  - By default, Passpick logs messages to stdout/stderr using the plain "{file}:{line}:[LEVEL]: " format.
+- passpick does not follow or list symlinks in the store directory it discovers
 
 ## Toolchain & Compiler Prerequisites
 
-- c3c >= 0.8.7 (for c3lang/raylib6@1.0.0 registry syntax)
+- c3c >= 0.8.7 (for c3lang/raylib6@1.0.0 registry syntax and HMAC state zeroing)
 - A C compiler (cc on linux / clang.exe on windows)
 - GPGME dev files (>= 1.16.0 for "sensitive", patched >= 2.3.1 / 1.24.4 for CVE-2026-129975)
 - Gpg4win on Windows.
@@ -59,9 +64,9 @@ PassPick uses the following third-party dependencies.
 They are not bundled with this repository or relicensed by PassPick.
 Each component remains subject to its own license terms.
 
-- [C3 raylib6 bindings](https://github.com/c3lang/vendor/blob/main/libraries/raylib6.c3l/raylib.c3i) (`c3lang/raylib6@1.0.0`)
+- [C3 raylib6 bindings](https://github.com/c3lang/vendor/blob/main/libraries/raylib6.c3l/raylib.c3i) (`c3lang/raylib6@1.0.0:d96a68af8dc785ebbc2d7b9f90b024bb5f67829e1d7e890bf1aa5e3f5d794e5b`)
   - [MIT](https://github.com/c3lang/vendor/blob/main/LICENSE)
-- [C3 raygui bindings](https://github.com/c3lang/vendor/blob/main/libraries/raylib6.c3l/raygui.c3i) (`c3lang/raylib6@1.0.0`)
+- [C3 raygui bindings](https://github.com/c3lang/vendor/blob/main/libraries/raylib6.c3l/raygui.c3i) (`c3lang/raylib6@1.0.0:d96a68af8dc785ebbc2d7b9f90b024bb5f67829e1d7e890bf1aa5e3f5d794e5b`)
   - [MIT](https://github.com/c3lang/vendor/blob/main/LICENSE)
 - [stdlib of c3](https://github.com/c3lang/c3c/tree/master/lib/std)
   - [licensing](https://github.com/c3lang/c3c#licensing)

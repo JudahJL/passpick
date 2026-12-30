@@ -36,15 +36,33 @@ const int FPS           = 60;
 enum PassPickMode {
   PICKING,
   CHOOSE_SECRET,
+  DECRYPTING,
 }
 
 fn int main() {
   log::set_logger(
-    &&(CancerLogger){
+    &&(FileLogger){
       .out = (OutStream)io::stdout(),
       .err = (OutStream)io::stderr()
     }
   );
+
+  if (try v = env::get_var(mem, "PASSPICK_LOGGER")) {
+    defer v.free(mem);
+    switch {
+      case v.compare_to_ignore_case("null") == 0:
+        log::set_logger(&&(NullLogger){});
+
+      case v.compare_to_ignore_case("cancer") == 0:
+        log::set_logger(
+          &&(CancerLogger){
+            .out = (OutStream)io::stdout(),
+            .err = (OutStream)io::stderr()
+          }
+        );
+      default:
+    }
+  }
 
   Path? store = get_store_path(mem);
   if (catch err = store) {
@@ -135,6 +153,9 @@ fn int main() {
 
   String previous_query = text.str_view().copy(mem);
   defer previous_query.free(mem);
+
+  bool start_decryption;
+
   while (!rl::window_should_close() && !done) {
     rl::@drawing() {
       rl::clear_background(
@@ -142,7 +163,7 @@ fn int main() {
       );
       switch (state) {
         case PICKING:
-          int textbox_result = rg::text_box(
+          rg::text_box(
             { 0, 0, WINDOW_WIDTH, WINDOW_HEIGHT * 0.25 },
             text,
             data.len,
@@ -202,7 +223,7 @@ fn int main() {
           bool keyboard_moved = false;
 
           if (filtered_count > 0 && visible_items > 0) {
-            if (rl::is_key_pressed(UP)) {
+            if (rl::is_key_pressed(UP) || rl::is_key_pressed_repeat(UP)) {
               if (active < scroll_index
                 || active >= scroll_index + visible_items) {
                 active = scroll_index + visible_items - 1;
@@ -213,7 +234,7 @@ fn int main() {
               }
             }
 
-            if (rl::is_key_pressed(DOWN)) {
+            if (rl::is_key_pressed(DOWN) || rl::is_key_pressed_repeat(DOWN)) {
               if (active < scroll_index
                 || active >= scroll_index + visible_items) {
                 active = scroll_index;
@@ -233,61 +254,6 @@ fn int main() {
             }
           }
 
-          if (textbox_result != 0 && active >= 0 && active < filtered_count) {
-            d_pass_file.appendf(
-              "%s" +++ path::PREFERRED_SEPARATOR +++ "%s.gpg",
-              store,
-              filtered[active]
-            );
-            ZString z_pass = d_pass_file.zstr_view();
-
-            get_pass::GetPassError error;
-            secrets_from_c = get_pass::from_file(z_pass, &error);
-
-            if (error.code != NONE) {
-              log::error("Decryption failed: %s", error.code);
-              res = 1;
-              done = true;
-            }
-
-            switch (error.signature_state) {
-              case VALID:
-                log::info("Signature is valid.");
-
-              case ABSENT:
-                log::info("File is not signed.");
-
-              case NOT_FULLY_VALID:
-                log::info("Signature is not fully valid.");
-
-              case UNKNOWN:
-                log::info("Signature information unavailable.");
-
-              case NOT_CHECKED:
-                log::info("Signature was not checked.");
-            }
-
-            pass = secrets_from_c.pass != null
-              ? ((ZString)secrets_from_c.pass).str_view()
-              .trim() : "";
-            otpauth = secrets_from_c.oauth_url != null
-              ? ((ZString)secrets_from_c.oauth_url).str_view()
-              .trim() : "";
-
-            if (pass.len > 0 && otpauth.len > 0) {
-              state = CHOOSE_SECRET;
-            } else if (otpauth.len > 0) {
-              copy_otp(otpauth);
-              done = true;
-            } else if (pass.len > 0) {
-              copy_password((ZString)secrets_from_c.pass);
-              done = true;
-            } else {
-              log::error("Decrypted file contained no password or OTP.");
-              res = 1;
-              done = true;
-            }
-          }
           rg::list_view_ex(
             { 0, WINDOW_HEIGHT * 0.25, WINDOW_WIDTH, WINDOW_HEIGHT * 0.75 },
             filtered[:filtered_count],
@@ -295,6 +261,34 @@ fn int main() {
             &active,
             &focus
           );
+
+          bool process_input = (rl::is_key_pressed(
+            ENTER
+          ) || rl::is_key_pressed(
+            KP_ENTER
+          )) && active >= 0 && active < filtered_count;
+          if (process_input) {
+            state = DECRYPTING;
+          }
+
+        case DECRYPTING:
+          int text_size    = rg::get_style(DEFAULT, TEXT_SIZE);
+          int text_padding = rg::get_style(DEFAULT, TEXT_PADDING);
+          rl::draw_text(
+            "Decrypting",
+            (WINDOW_WIDTH - rg::get_text_width("Decrypting")) / 2,
+            (WINDOW_HEIGHT - text_size - text_padding) / 2,
+            text_size,
+            rl::get_color((uint)rg::get_style(DEFAULT, TEXT_COLOR_NORMAL))
+          );
+          rl::draw_text(
+            filtered[active],
+            (WINDOW_WIDTH - rg::get_text_width(filtered[active])) / 2,
+            (WINDOW_HEIGHT + text_size + text_padding) / 2,
+            text_size,
+            rl::get_color((uint)rg::get_style(DEFAULT, TEXT_COLOR_NORMAL))
+          );
+          start_decryption = true;
 
         case CHOOSE_SECRET:
           bool pick_pass = rg::button(
@@ -313,7 +307,9 @@ fn int main() {
             copy_password((ZString)secrets_from_c.pass);
             done = true;
           } else if (pick_otp) {
-            copy_otp(otpauth);
+            if (!copy_otp(otpauth)) {
+              res = 1;
+            }
             done = true;
           } else if (rl::is_key_pressed(BACKSPACE)) {
             get_pass::free(&secrets_from_c);
@@ -324,6 +320,69 @@ fn int main() {
           }
       }
     };
+    if (start_decryption) {
+      d_pass_file.clear();
+      d_pass_file.appendf(
+        "%s" +++ path::PREFERRED_SEPARATOR +++ "%s.gpg",
+        store,
+        filtered[active]
+      );
+      ZString z_pass = d_pass_file.zstr_view();
+
+      get_pass::GetPassError error;
+      secrets_from_c = get_pass::from_file(z_pass, &error);
+
+      if (error.code != NONE) {
+        log::error("Decryption failed: %s", error.code);
+        if (error.code == GPGME) {
+          log::error("GPGME -> %s", gpgme::strerror(error.gpgme_code));
+        }
+        res = 1;
+        done = true;
+      } else {
+
+        switch (error.signature_state) {
+          case VALID:
+            log::info("Signature is valid.");
+
+          case ABSENT:
+            log::info("File is not signed.");
+
+          case NOT_FULLY_VALID:
+            log::info("Signature is not fully valid.");
+
+          case UNKNOWN:
+            log::info("Signature information unavailable.");
+
+          case NOT_CHECKED:
+            log::info("Signature was not checked.");
+        }
+
+        pass = secrets_from_c.pass != null
+          ? ((ZString)secrets_from_c.pass).str_view()
+          : "";
+        otpauth = secrets_from_c.oauth_url != null
+          ? ((ZString)secrets_from_c.oauth_url).str_view()
+          : "";
+
+        if (pass.len > 0 && otpauth.len > 0) {
+          state = CHOOSE_SECRET;
+        } else if (otpauth.len > 0) {
+          if (!copy_otp(otpauth)) {
+            res = 1;
+          }
+          done = true;
+        } else if (pass.len > 0) {
+          copy_password((ZString)secrets_from_c.pass);
+          done = true;
+        } else {
+          log::error("Decrypted file contained no password or OTP.");
+          res = 1;
+          done = true;
+        }
+      }
+      start_decryption = false;
+    }
   }
   return res;
 }
@@ -334,17 +393,24 @@ fn void copy_password(ZString pass) {
   rl::set_clipboard_text(pass);
 }
 
-fn void copy_otp(String otpauth) {
+fn bool copy_otp(String otpauth) {
   OtpResult? code = otp::get_otp_from_uri(mem, otpauth);
   if (catch err = code) {
     log::error("Failed to generate OTP: %s", err);
-    return;
+    return false;
   }
   DString d;
   d.init(mem);
-  defer d.free();
+  defer {
+    String s = d.str_view();
+    if (s.ptr != null && s.len > 0) {
+      mem::clear(s.ptr, s.len, $is_volatile: true);
+    }
+    d.free();
+  }
   d.appendf("%0*d", code.digits, code.otp);
   rl::set_clipboard_text(d.zstr_view());
+  return true;
 }
 
 
@@ -358,8 +424,12 @@ alias BetterPathWalker = fn bool?(Path, bool is_dir, bool* skip_dir, void*);
 fn bool? Path.better_walk(self, BetterPathWalker w, void* data) {
   const PATH_MAX = 512;
   @stack_mem(PATH_MAX * 2; pmem) {
-    Path abs       = self.absolute(pmem)!;
-    PathList files = path::ls(pmem, abs)!;
+    Path abs = self.absolute(pmem)!;
+    defer abs.free(pmem);
+
+    PathList files = path::ls(pmem, abs, no_symlinks: true)!;
+    defer files.free();
+
     foreach (f : files) {
       if (f == "." || f == "..") continue;
       f = abs.append(pmem, f)!;
@@ -388,43 +458,40 @@ fn bool? walker(Path self, bool is_dir, bool* skip_dir, void* data) {
   return false;
 }
 
-fn Path? get_store_path(Allocator allocator) {
-  if (try password_store_dir_s = env::get_var(
-    allocator,
-    "PASSWORD_STORE_DIR"
-  )) {
-    defer password_store_dir_s.free(allocator);
-
-    if (try password_store_dir = password_store_dir_s.to_absolute_path(
-      allocator
-    )) {
-      if (path::exists(password_store_dir)) {
-        return password_store_dir;
+fn Path? get_store_path(Allocator allocator) => @pool() {
+  if (try password_store_dir_s = env::get_var(tmem, "PASSWORD_STORE_DIR")) {
+    if (password_store_dir_s.len > 0) {
+      if (try password_store_dir_t = password_store_dir_s.to_tpath()) {
+        if (try password_store_dir = password_store_dir_t.expand_user_to_absolute_path(
+          allocator
+        )) {
+          if (path::exists(password_store_dir)) {
+            return password_store_dir;
+          }
+          password_store_dir.free(allocator);
+          return io::PATH_COULD_NOT_BE_FOUND~;
+        }
       }
     }
   }
 
-  Path home = path::home_directory(allocator)!;
-  defer home.free(allocator);
+  Path home = path::home_directory(tmem)!;
 
-  if (try config_dir = env::get_config_dir(allocator)) {
-    defer config_dir.free(allocator);
-
-    if (try config = config_dir.append(allocator, "gopass", "config")) {
-      defer config.free(allocator);
-
+  if (try config_dir = env::get_config_dir(tmem)) {
+    if (try config = config_dir.tappend("gopass", "config")) {
       if (try f_gopass_config = file::open(config, "r")) {
         defer f_gopass_config.close();
 
-        Object* gopass_config = ini::load(allocator, &f_gopass_config)!;
-        defer gopass_config.free();
-
+        Object* gopass_config = ini::load_temp(
+          &f_gopass_config
+        )!; // invalid config terminates gopass. therefore, we propogate the errors.
         if (try mounts = gopass_config.get("mounts")) {
-          if (try path = mounts.get("path").s.expand_user_to_absolute_path(
-            allocator
-          )) {
-            if (path::exists(path)) {
-              return path;
+          if (try path = mounts.get_string("path").to_tpath()) {
+            if (try abs_path = path.expand_user_to_absolute_path(allocator)) {
+              if (path::exists(abs_path)) {
+                return abs_path;
+              }
+              abs_path.free(allocator);
             }
           }
         }
@@ -432,20 +499,23 @@ fn Path? get_store_path(Allocator allocator) {
     }
   }
 
+  // TODO: check default gopass root store like we check pass
+
   if (try default_store = home.append(allocator, ".password-store")) {
     if (path::exists(default_store)) {
       return default_store;
     }
+    default_store.free(allocator);
   }
 
   return io::PATH_COULD_NOT_BE_FOUND~;
 }
 
-fn Path? String.expand_user_to_absolute_path(
+fn Path? Path.expand_user_to_absolute_path(
   &self,
   Allocator allocator
 ) => @pool() {
-  if (self.starts_with("~")) {
+  if (self.starts_with("~" +++ path::PREFERRED_SEPARATOR)) {
     DString p;
     p.init(tmem);
     Path home = path::home_directory(tmem)!;

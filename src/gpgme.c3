@@ -16,7 +16,7 @@
  */
 module gpgme;
 
-constdef GpgmeSigsumT : int {
+constset GpgmeSigsumT : int {
   VALID         = 1,
   GREEN         = 2,
   RED           = 4,

@@ -112,12 +112,6 @@ static char* get_pass_strcasestr(char* str, const char* substr) {
   return NULL;
 }
 
-#ifdef _WIN32
-typedef int64_t get_pass_ssize_t;
-#else
-typedef ssize_t get_pass_ssize_t;
-#endif  // _WIN32
-
 bool get_pass_init(void) {
   gpgme_error_t err;
 
@@ -205,20 +199,27 @@ typedef struct {
 static bool extract_otpauth_url(get_pass_line* line, get_pass_secret_t* result,
                                 bool yaml_mode, get_pass_error* error_out,
                                 bool* url_found) {
+  (void)(yaml_mode);
+  // ignore comments
+  if (line->line[0] == '#') return true;
+
   char* found = get_pass_strcasestr(line->line, "otpauth://");
 
   if (found) {
     size_t offset = (size_t)(found - line->line);
     size_t url_len = line->len - offset;
 
-    if (yaml_mode) {
-      for (size_t i = 0; i < url_len; i++) {
-        unsigned char c = (unsigned char)found[i];
+    // if otpauth:// exists after a comment, ignore it
+    if (memchr(line->line, '#', offset) != NULL) {
+      return true;
+    }
 
-        if (isspace(c) || c == '"' || c == '\'') {
-          url_len = i;
-          break;
-        }
+    for (size_t i = 0; i < url_len; i++) {
+      unsigned char c = (unsigned char)found[i];
+
+      if (isspace(c) || c == '"' || c == '\'') {
+        url_len = i;
+        break;
       }
     }
 
@@ -256,7 +257,7 @@ static bool get_pass_process_line(get_pass_line* line, size_t* lines,
 
   if (*lines == 1) {
     // check if url exists in first line which should have the secret
-    if (!extract_otpauth_url(line, result, false, error_out, url_found)) {
+    if (!extract_otpauth_url(line, result, *yaml_mode, error_out, url_found)) {
       return false;
     }
 
@@ -342,7 +343,7 @@ get_pass_secret_t get_pass_from_file(const char* fname,
   }
 
   {
-    get_pass_ssize_t n;
+    gpgme_ssize_t n;
 
     size_t lines = 0;
     bool yaml_mode = 0;
