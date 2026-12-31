@@ -66,8 +66,18 @@ fn OtpResult? get_otp_from_uri(Allocator allocator, String uri) {
     params.free();
   }
 
+  String[*] keys = {
+    "algorithm",
+    "digits",
+    "counter",
+    "period",
+    "issuer",
+    "secret"
+  };
   params.@each_entry(; entry) {
-    if (entry.value.len() != 1) return DUPLICATE_PARAMS~;
+    if (array::contains(keys, entry.key)) {
+      if (entry.value.len() != 1) return DUPLICATE_PARAMS~;
+    }
   };
 
   UrlQueryValueList p_secret = params.get("secret") ?? MISSING_SECRET~!;
