@@ -1,0 +1,10 @@
+#!/bin/sh
+
+# fix for windows systems
+PATH="/c/Program Files/nodejs:$HOME/AppData/Roaming/npm/:$PATH"
+
+if command -v npx >/dev/null 2>&1; then
+  npx --yes git-conventional-commits commit-msg-hook "$1"
+else
+  bunx --yes git-conventional-commits commit-msg-hook "$1"
+fi
