@@ -41,6 +41,8 @@ struct OtpResult {
 }
 
 fn OtpResult? get_otp_from_uri(Allocator allocator, String uri) {
+  if (uri.len <= 0) return NOT_OTPAUTH_URI~;
+
   Url? otp = url::parse(allocator, uri);
   if (catch err = otp) return NOT_OTPAUTH_URI~;
   defer {
